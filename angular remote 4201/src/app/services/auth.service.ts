@@ -34,7 +34,7 @@ export class AuthService {
   public currentUser: Observable<User | null>;
 
   constructor(private http: HttpClient, private router: Router) {
-    const storedUser = localStorage.getItem('currentUser');
+    const storedUser = sessionStorage.getItem('currentUser');
     this.currentUserSubject = new BehaviorSubject<User | null>(
       storedUser ? JSON.parse(storedUser) : null
     );
@@ -45,7 +45,7 @@ export class AuthService {
   }
 
   private checkExistingToken(): void {
-    const token = localStorage.getItem('access_token');
+    const token = sessionStorage.getItem('access_token');
     if (token) {
       this.getUserProfile().subscribe({
         next: (user: User) => this.currentUserSubject.next(user),
@@ -59,11 +59,11 @@ export class AuthService {
   }
 
   public get isAuthenticated(): boolean {
-    return !!localStorage.getItem('access_token');
+    return !!sessionStorage.getItem('access_token');
   }
 
   private getToken(): string | null {
-    return localStorage.getItem('access_token');
+    return sessionStorage.getItem('access_token');
   }
 
   private getHttpHeaders(): HttpHeaders {
@@ -83,8 +83,8 @@ export class AuthService {
     const codeChallenge = await this.generateCodeChallenge(codeVerifier);
     
     // Store state and code verifier for later verification
-    localStorage.setItem('oauth_state', state);
-    localStorage.setItem('pkce_code_verifier', codeVerifier);
+    sessionStorage.setItem('oauth_state', state);
+    sessionStorage.setItem('pkce_code_verifier', codeVerifier);
     
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -113,12 +113,12 @@ export class AuthService {
 
   // Step 2: Handle OAuth callback with authorization code (with PKCE)
   handleCallback(code: string, state: string): Observable<TokenResponse> {
-    const storedState = localStorage.getItem('oauth_state');
-    const codeVerifier = localStorage.getItem('pkce_code_verifier');
+    const storedState = sessionStorage.getItem('oauth_state');
+    const codeVerifier = sessionStorage.getItem('pkce_code_verifier');
     
     if (state !== storedState) {
-      localStorage.removeItem('oauth_state');
-      localStorage.removeItem('pkce_code_verifier');
+      sessionStorage.removeItem('oauth_state');
+      sessionStorage.removeItem('pkce_code_verifier');
       throw new Error('Invalid state parameter - possible CSRF attack');
     }
     
@@ -126,8 +126,8 @@ export class AuthService {
       throw new Error('Code verifier not found - PKCE validation failed');
     }
     
-    localStorage.removeItem('oauth_state');
-    localStorage.removeItem('pkce_code_verifier');
+    sessionStorage.removeItem('oauth_state');
+    sessionStorage.removeItem('pkce_code_verifier');
     
     const tokenData = {
       grant_type: 'authorization_code',
@@ -143,9 +143,9 @@ export class AuthService {
 
   // Step 3: Process token response and get user info
   processTokenResponse(tokenResponse: TokenResponse): void {
-    localStorage.setItem('access_token', tokenResponse.access_token);
+    sessionStorage.setItem('access_token', tokenResponse.access_token);
     if (tokenResponse.refresh_token) {
-      localStorage.setItem('refresh_token', tokenResponse.refresh_token);
+      sessionStorage.setItem('refresh_token', tokenResponse.refresh_token);
     }
     
     console.log('Remote client: Tokens stored, getting user profile...');
@@ -153,7 +153,7 @@ export class AuthService {
     // Get user profile using the access token
     this.getUserProfile().subscribe({
       next: (user: User) => {
-        localStorage.setItem('currentUser', JSON.stringify(user));
+        sessionStorage.setItem('currentUser', JSON.stringify(user));
         this.currentUserSubject.next(user);
         console.log('Remote client: User profile loaded:', user);
         this.router.navigate(['/dashboard']);
@@ -175,10 +175,11 @@ export class AuthService {
 
   // Logout - clear all OAuth tokens and user data
   logout(): void {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('oauth_state');
+    sessionStorage.removeItem('access_token');
+    sessionStorage.removeItem('refresh_token');
+    sessionStorage.removeItem('currentUser');
+    sessionStorage.removeItem('oauth_state');
+    sessionStorage.removeItem('pkce_code_verifier');
     this.currentUserSubject.next(null);
     this.router.navigate(['/login']);
   }

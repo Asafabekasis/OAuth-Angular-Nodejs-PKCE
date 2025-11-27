@@ -1,13 +1,15 @@
 [
   {
-    "code": "7386eb0cdabe695dc22a564d8cb475fb934aa866beb5b98b867fb214a04b46cd",
-    "client_id": "remote-app",
+    "code": "599d919ca3cc35d99cd568f3fabea77b169df91dedcd6e09638f2eba8bd88ed3",
+    "client_id": "main-app",
     "user_id": "1762343838522mlhghxc0s",
-    "redirect_uri": "http://localhost:4201/callback",
+    "redirect_uri": "http://localhost:4200/callback",
     "scope": "read",
-    "expires_at": 1764244871427,
+    "code_challenge": "SVq0fX4bDJtbCnw0d0KreRPbij04fDAmnWsgcGUAqQM",
+    "code_challenge_method": "S256",
+    "expires_at": 1764248573298,
     "used": true,
-    "created_at": 1764244271427,
-    "used_at": 1764244271568
+    "created_at": 1764247973298,
+    "used_at": 1764247973704
   }
 ]
