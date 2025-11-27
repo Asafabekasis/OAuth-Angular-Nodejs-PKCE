@@ -1,0 +1,20 @@
+[
+  {
+    "client_id": "main-app",
+    "client_secret": "main-app-secret-2024",
+    "redirect_uris": [
+      "http://localhost:4200/callback"
+    ],
+    "name": "CustomAuth Main App",
+    "description": "Primary CustomAuth application"
+  },
+  {
+    "client_id": "remote-app",
+    "client_secret": "remote-app-secret-2024",
+    "redirect_uris": [
+      "http://localhost:4201/callback"
+    ],
+    "name": "Remote Demo App",
+    "description": "Third-party application using CustomAuth OAuth"
+  }
+]

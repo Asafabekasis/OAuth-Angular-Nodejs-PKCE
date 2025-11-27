@@ -1,0 +1,13 @@
+[
+  {
+    "code": "7386eb0cdabe695dc22a564d8cb475fb934aa866beb5b98b867fb214a04b46cd",
+    "client_id": "remote-app",
+    "user_id": "1762343838522mlhghxc0s",
+    "redirect_uri": "http://localhost:4201/callback",
+    "scope": "read",
+    "expires_at": 1764244871427,
+    "used": true,
+    "created_at": 1764244271427,
+    "used_at": 1764244271568
+  }
+]

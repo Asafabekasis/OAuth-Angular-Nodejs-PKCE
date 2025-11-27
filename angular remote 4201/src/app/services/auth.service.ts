@@ -1,0 +1,191 @@
+import { Injectable } from '@angular/core';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { BehaviorSubject, Observable, throwError } from 'rxjs';
+import { map, catchError } from 'rxjs/operators';
+import { Router } from '@angular/router';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  created_at?: string;
+  scope?: string;
+  client_id?: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  refresh_token?: string;
+  scope: string;
+}
+
+@Injectable({
+  providedIn: 'root'
+})
+export class AuthService {
+  private apiUrl = 'http://localhost:1000';
+  private clientId = 'remote-app';  // Different client for remote app
+  private clientSecret = 'remote-app-secret-2024';
+  private redirectUri = 'http://localhost:4201/callback';  // Different port
+  
+  private currentUserSubject: BehaviorSubject<User | null>;
+  public currentUser: Observable<User | null>;
+
+  constructor(private http: HttpClient, private router: Router) {
+    const storedUser = localStorage.getItem('currentUser');
+    this.currentUserSubject = new BehaviorSubject<User | null>(
+      storedUser ? JSON.parse(storedUser) : null
+    );
+    this.currentUser = this.currentUserSubject.asObservable();
+    
+    // Check if we have a valid token on service initialization
+    this.checkExistingToken();
+  }
+
+  private checkExistingToken(): void {
+    const token = localStorage.getItem('access_token');
+    if (token) {
+      this.getUserProfile().subscribe({
+        next: (user: User) => this.currentUserSubject.next(user),
+        error: () => this.logout()
+      });
+    }
+  }
+
+  public get currentUserValue(): User | null {
+    return this.currentUserSubject.value;
+  }
+
+  public get isAuthenticated(): boolean {
+    return !!localStorage.getItem('access_token');
+  }
+
+  private getToken(): string | null {
+    return localStorage.getItem('access_token');
+  }
+
+  private getHttpHeaders(): HttpHeaders {
+    const token = this.getToken();
+    return new HttpHeaders({
+      'Content-Type': 'application/json',
+      ...(token && { 'Authorization': `Bearer ${token}` })
+    });
+  }
+
+  // OAuth 2.0 Authorization Code Flow
+
+  // Step 1: Start OAuth flow by redirecting to authorization server
+  startOAuthFlow(): void {
+    const state = this.generateRandomString();
+    localStorage.setItem('oauth_state', state);
+    
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: this.redirectUri,
+      response_type: 'code',
+      scope: 'read',
+      state: state
+    });
+
+    // Get authorization URL from server
+    this.http.get(`${this.apiUrl}/oauth/authorize?${params.toString()}`)
+      .subscribe({
+        next: (response: any) => {
+          console.log('Remote OAuth flow started:', response);
+          // Redirect to OAuth authorization server
+          window.location.href = response.authorization_url;
+        },
+        error: (error) => {
+          console.error('Error starting OAuth flow:', error);
+          alert('Failed to start OAuth flow');
+        }
+      });
+  }
+
+  // Step 2: Handle OAuth callback with authorization code
+  handleCallback(code: string, state: string): Observable<TokenResponse> {
+    const storedState = localStorage.getItem('oauth_state');
+    
+    if (state !== storedState) {
+      localStorage.removeItem('oauth_state');
+      throw new Error('Invalid state parameter - possible CSRF attack');
+    }
+    
+    localStorage.removeItem('oauth_state');
+    
+    const tokenData = {
+      grant_type: 'authorization_code',
+      code: code,
+      client_id: this.clientId,
+      client_secret: this.clientSecret,
+      redirect_uri: this.redirectUri
+    };
+
+    return this.http.post<TokenResponse>(`${this.apiUrl}/oauth/token`, tokenData);
+  }
+
+  // Step 3: Process token response and get user info
+  processTokenResponse(tokenResponse: TokenResponse): void {
+    localStorage.setItem('access_token', tokenResponse.access_token);
+    if (tokenResponse.refresh_token) {
+      localStorage.setItem('refresh_token', tokenResponse.refresh_token);
+    }
+    
+    console.log('Remote client: Tokens stored, getting user profile...');
+    
+    // Get user profile using the access token
+    this.getUserProfile().subscribe({
+      next: (user: User) => {
+        localStorage.setItem('currentUser', JSON.stringify(user));
+        this.currentUserSubject.next(user);
+        console.log('Remote client: User profile loaded:', user);
+        this.router.navigate(['/dashboard']);
+      },
+      error: (error: any) => {
+        console.error('Failed to get user profile:', error);
+        this.logout();
+      }
+    });
+  }
+
+  // Get user profile using OAuth access token
+  getUserProfile(): Observable<User> {
+    const headers = this.getHttpHeaders();
+    
+    return this.http.get<User>(`${this.apiUrl}/api/user/profile`, { headers })
+      .pipe(catchError(this.handleError));
+  }
+
+  // Logout - clear all OAuth tokens and user data
+  logout(): void {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('oauth_state');
+    this.currentUserSubject.next(null);
+    this.router.navigate(['/login']);
+  }
+
+  // Utility function to generate random state for OAuth
+  private generateRandomString(): string {
+    return Math.random().toString(36).substring(2, 15) + 
+           Math.random().toString(36).substring(2, 15);
+  }
+
+  private handleError(error: any) {
+    let errorMessage = 'An unknown error occurred';
+    
+    if (error.error?.error_description) {
+      errorMessage = error.error.error_description;
+    } else if (error.error?.message) {
+      errorMessage = error.error.message;
+    } else if (error.message) {
+      errorMessage = error.message;
+    }
+    
+    console.error('Remote Auth Service Error:', error);
+    return throwError(() => new Error(errorMessage));
+  }
+}
