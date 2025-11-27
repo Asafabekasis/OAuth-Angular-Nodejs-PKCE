@@ -76,24 +76,31 @@ export class AuthService {
 
   // OAuth 2.0 Authorization Code Flow
 
-  // Step 1: Start OAuth flow by redirecting to authorization server
-  startOAuthFlow(): void {
+  // Step 1: Start OAuth flow by redirecting to authorization server (with PKCE)
+  async startOAuthFlow(): Promise<void> {
     const state = this.generateRandomString();
+    const codeVerifier = this.generateCodeVerifier();
+    const codeChallenge = await this.generateCodeChallenge(codeVerifier);
+    
+    // Store state and code verifier for later verification
     localStorage.setItem('oauth_state', state);
+    localStorage.setItem('pkce_code_verifier', codeVerifier);
     
     const params = new URLSearchParams({
       client_id: this.clientId,
       redirect_uri: this.redirectUri,
       response_type: 'code',
       scope: 'read',
-      state: state
+      state: state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256'
     });
 
     // Get authorization URL from server
     this.http.get(`${this.apiUrl}/oauth/authorize?${params.toString()}`)
       .subscribe({
         next: (response: any) => {
-          console.log('OAuth flow started:', response);
+          console.log('OAuth flow started with PKCE:', response);
           // Redirect to OAuth authorization server
           window.location.href = response.authorization_url;
         },
@@ -104,23 +111,31 @@ export class AuthService {
       });
   }
 
-  // Step 2: Handle OAuth callback with authorization code
+  // Step 2: Handle OAuth callback with authorization code (with PKCE)
   handleCallback(code: string, state: string): Observable<TokenResponse> {
     const storedState = localStorage.getItem('oauth_state');
+    const codeVerifier = localStorage.getItem('pkce_code_verifier');
     
     if (state !== storedState) {
       localStorage.removeItem('oauth_state');
+      localStorage.removeItem('pkce_code_verifier');
       throw new Error('Invalid state parameter - possible CSRF attack');
     }
     
+    if (!codeVerifier) {
+      throw new Error('Code verifier not found - PKCE validation failed');
+    }
+    
     localStorage.removeItem('oauth_state');
+    localStorage.removeItem('pkce_code_verifier');
     
     const tokenData = {
       grant_type: 'authorization_code',
       code: code,
       client_id: this.clientId,
       client_secret: this.clientSecret,
-      redirect_uri: this.redirectUri
+      redirect_uri: this.redirectUri,
+      code_verifier: codeVerifier
     };
 
     return this.http.post<TokenResponse>(`${this.apiUrl}/oauth/token`, tokenData);
@@ -198,6 +213,27 @@ export class AuthService {
   private generateRandomString(): string {
     return Math.random().toString(36).substring(2, 15) + 
            Math.random().toString(36).substring(2, 15);
+  }
+
+  // PKCE Helper Functions
+  private generateCodeVerifier(): string {
+    const array = new Uint8Array(32);
+    crypto.getRandomValues(array);
+    return this.base64UrlEncode(array);
+  }
+
+  private async generateCodeChallenge(verifier: string): Promise<string> {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(verifier);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return this.base64UrlEncode(new Uint8Array(hash));
+  }
+
+  private base64UrlEncode(array: Uint8Array): string {
+    return btoa(String.fromCharCode(...array))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
   }
 
   private handleError(error: any) {

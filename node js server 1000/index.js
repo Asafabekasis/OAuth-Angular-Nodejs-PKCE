@@ -313,15 +313,23 @@ app.get("/auth/users", authenticateToken, function (req, res) {
 // OAUTH 2.0 AUTHORIZATION SERVER ENDPOINTS
 // ===========================================
 
-// Step 1: OAuth Authorization Endpoint
+// Step 1: OAuth Authorization Endpoint (with PKCE support)
 app.get("/oauth/authorize", function (req, res) {
-  const { client_id, redirect_uri, response_type, scope, state } = req.query;
+  const { client_id, redirect_uri, response_type, scope, state, code_challenge, code_challenge_method } = req.query;
   
   // Validate required parameters
   if (!client_id || !redirect_uri || !response_type || !state) {
     return res.status(400).json({ 
       error: 'invalid_request',
       error_description: 'Missing required parameters'
+    });
+  }
+  
+  // Validate PKCE parameters if provided
+  if (code_challenge && code_challenge_method !== 'S256') {
+    return res.status(400).json({ 
+      error: 'invalid_request',
+      error_description: 'Only S256 code challenge method is supported'
     });
   }
   
@@ -353,19 +361,25 @@ app.get("/oauth/authorize", function (req, res) {
   }
   
   // Return authorization URL for client to redirect user
-  const authUrl = `http://localhost:1000/oauth/login?client_id=${client_id}&redirect_uri=${encodeURIComponent(redirect_uri)}&state=${state}&scope=${scope || 'read'}`;
+  let authUrl = `http://localhost:1000/oauth/login?client_id=${client_id}&redirect_uri=${encodeURIComponent(redirect_uri)}&state=${state}&scope=${scope || 'read'}`;
+  
+  // Include PKCE parameters if provided
+  if (code_challenge) {
+    authUrl += `&code_challenge=${code_challenge}&code_challenge_method=${code_challenge_method}`;
+  }
   
   res.json({
     authorization_url: authUrl,
     client_name: client.name,
     client_description: client.description,
-    requested_scope: scope || 'read'
+    requested_scope: scope || 'read',
+    pkce_enabled: !!code_challenge
   });
 });
 
 // OAuth Login Page (Authorization UI)
 app.get("/oauth/login", function (req, res) {
-  const { client_id, redirect_uri, state, scope } = req.query;
+  const { client_id, redirect_uri, state, scope, code_challenge, code_challenge_method } = req.query;
   
   const clients = readOAuthFile(clientsFile);
   const client = clients.find(c => c.client_id === client_id);
@@ -482,7 +496,9 @@ app.get("/oauth/login", function (req, res) {
                 client_id: '${client_id}',
                 redirect_uri: '${redirect_uri}',
                 state: '${state}',
-                scope: '${scope || 'read'}'
+                scope: '${scope || 'read'}',
+                code_challenge: '${code_challenge || ''}',
+                code_challenge_method: '${code_challenge_method || ''}'
               })
             });
             
@@ -506,10 +522,10 @@ app.get("/oauth/login", function (req, res) {
   `);
 });
 
-// Step 2: Handle OAuth Authentication & Generate Authorization Code
+// Step 2: Handle OAuth Authentication & Generate Authorization Code (with PKCE)
 app.post("/oauth/authenticate", async function (req, res) {
   try {
-    const { email, password, client_id, redirect_uri, state, scope } = req.body;
+    const { email, password, client_id, redirect_uri, state, scope, code_challenge, code_challenge_method } = req.body;
     
     // Validate client
     const clients = readOAuthFile(clientsFile);
@@ -556,6 +572,8 @@ app.post("/oauth/authenticate", async function (req, res) {
       user_id: user.id,
       redirect_uri,
       scope: scope || 'read',
+      code_challenge: code_challenge || null,
+      code_challenge_method: code_challenge_method || null,
       expires_at: now + (10 * 60 * 1000), // 10 minutes
       used: false,
       created_at: now
@@ -578,10 +596,10 @@ app.post("/oauth/authenticate", async function (req, res) {
   }
 });
 
-// Step 3: Token Endpoint - Exchange Authorization Code for Access Token
+// Step 3: Token Endpoint - Exchange Authorization Code for Access Token (with PKCE)
 app.post("/oauth/token", function (req, res) {
   try {
-    const { grant_type, code, client_id, client_secret, redirect_uri } = req.body;
+    const { grant_type, code, client_id, client_secret, redirect_uri, code_verifier } = req.body;
     
     // Validate grant type
     if (grant_type !== 'authorization_code') {
@@ -622,6 +640,30 @@ app.post("/oauth/token", function (req, res) {
     }
     
     const authCodeData = authCodes[authCodeIndex];
+    
+    // Verify PKCE if code_challenge was provided during authorization
+    if (authCodeData.code_challenge) {
+      if (!code_verifier) {
+        return res.status(400).json({ 
+          error: 'invalid_request',
+          error_description: 'code_verifier required for PKCE flow'
+        });
+      }
+      
+      // Verify code challenge
+      const hash = crypto.createHash('sha256').update(code_verifier).digest();
+      const computedChallenge = hash.toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      
+      if (computedChallenge !== authCodeData.code_challenge) {
+        return res.status(400).json({ 
+          error: 'invalid_grant',
+          error_description: 'Invalid code_verifier - PKCE validation failed'
+        });
+      }
+    }
     
     // Mark authorization code as used
     authCodes[authCodeIndex].used = true;
